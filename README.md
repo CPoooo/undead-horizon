@@ -1,72 +1,67 @@
-# 🧟 Undead Horizon
+# Undead Horizon
 
-An infinite 2.5D top-down zombie wave survival game written in **Rust** and compiled to **WebAssembly**.
+A zombie survival game that runs in your browser. It's written in Rust, compiled to WebAssembly, and works on a phone.
 
-**▶ Play:** https://cpoooo.github.io/undead-horizon/
+**[Play it](https://cpoooo.github.io/undead-horizon/)** (no account needed: press Play)
 
-Your survivor holds the centre of the screen while endless waves of undead close in from every side of a procedurally generated, infinite world. Kill zombies, collect soul gems, level up, and stack superpowers into an unstoppable build. How far can you get?
+![Wave 4 of an Infinite run: a triple kill, two blades circling the player, and more zombies closing in](docs/images/infinite.jpg)
 
-## Features
+You fight off waves, level up, and pick one of three powers each time until the build gets ridiculous. A boss shows up every five waves.
 
-- **Smooth, responsive gameplay**: a fixed 120 Hz simulation with interpolated rendering, snappy acceleration, buffered dash input, hit-stop, screen shake, and knockback.
-- **Endless waves**: walkers, runners, brutes, acid spitters, and exploders, with a boss every 5 waves that telegraphs its charge attacks.
-- **20 upgrades and superpowers**: Orbiting Blades, Chain Lightning, Frost Nova, Explosive Rounds, Ricochet, Seeker Rounds, Split Shot, Vampirism, Shadow Step, and more. Each level-up offers 3 choices.
-- **Ultimate ability**: charges with kills and clears the screen with a nuke.
-- **Infinite procedural world**: forests, clearings, rocks, and graveyards, generated from a hash so it costs no memory. Tree canopies and rock tops use perspective lift, which gives real parallax depth.
-- **Procedural audio**: every sound effect and the adaptive soundtrack are synthesized live with WebAudio, with stereo panning based on position. There are no audio files.
-- **Modes**: **Infinite** (endless and ranked) and a 5-chapter **Campaign** with a story, radio chatter and unique boss fights.
-- **4 difficulties**: Rookie, Survivor, Veteran and Nightmare.
-- **Shop and Locker**: earn coins by surviving waves, then buy 6 guns, starting perks, outfits, hats and bullet tracers. Build your loadout and see your character in the lobby.
-- **Pause and save**: full run stats when paused. Save a run and continue it later.
-- **Minimap**: a radar showing terrain, zombies, pickups and which directions hordes are coming from.
-- **Accounts and cloud saves** (Neon): sign in to sync coins, items, campaign progress and saved runs across devices. Guests can play offline.
-- **Live global leaderboard**: each player's best Infinite run, ranked by wave, then level, kills and time.
-- **Mobile support**: a floating virtual joystick, tap to dash, and automatic aiming.
+| Pick a power | Defend a crystal |
+| --- | --- |
+| ![The level-up screen with three powers to choose from](docs/images/level-up.jpg) | ![Siege mode: a crystal in a walled room, with traps the player has placed](docs/images/siege.jpg) |
+
+## Ways to play
+
+- **Infinite:** endless waves in a world that never ends.
+- **Campaign:** five chapters, each with a story and its own boss.
+- **Outbreak:** rounds in a closed map, with doors to buy, windows to board up and a mystery box.
+- **Siege:** build defenses between waves and keep the crystal alive.
+- **Home Base:** a place to walk around, shop and test guns.
+
+There are 21 powers, 8 evolved versions of them, 8 guns, 4 characters and 15 kinds of enemy. With an account you can also play with friends and get on the leaderboard.
+
+<img src="docs/images/phone.jpg" width="480" alt="Two phone screens: choosing a power, and playing with the touch buttons">
 
 ## Controls
 
-| Input | Action |
-| --- | --- |
-| `WASD` / arrows | Move |
-| Mouse | Aim (fires automatically when zombies are near; hold LMB to force fire); includes slight aim assist |
-| `Space` / `Shift` | Dash (invulnerable) |
-| `Q` / right-click | Ultimate (when charged) |
-| `F` | Toggle full auto-aim |
-| `1` `2` `3` / click | Pick a level-up |
-| `Esc` / `P` | Pause (stats, save game) |
-| `N` | Toggle minimap |
-| `M` | Toggle music |
-| `` ` `` | FPS counter |
+On a phone, drag on the left side to move and use the buttons on the right.
 
-## Build & run locally
+| Key | What it does |
+| --- | --- |
+| `W` `A` `S` `D` or arrows | Move |
+| Mouse | Aim. It fires by itself when zombies are close |
+| `Space` or `Shift` | Dash |
+| `Q` | Your character's ability |
+| `R` | Ultimate, once it's charged |
+| `E` | Open, buy, talk |
+| `1` `2` `3` | Pick a power |
+| `F` | Auto-aim |
+| `Esc` or `P` | Pause |
+
+## Under the hood
+
+- **The game runs at a fixed 120 steps a second,** whatever your screen does, and drawing is smoothed between steps. ([`src/game.rs`](src/game.rs))
+- **The world is made from a hash,** so it goes on forever without being stored. ([`src/world.rs`](src/world.rs))
+- **There isn't a single audio file.** Every sound and all the music is synthesized while you play. ([`src/audio.rs`](src/audio.rs))
+- **Co-op goes straight from player to player** over WebRTC. The host owns the zombies, every player owns their own character, and another player takes over if the host leaves. ([`src/coop.rs`](src/coop.rs))
+- **Accounts, saves and the leaderboard** are a small API on Neon, with Hono and Postgres. ([`server/`](server))
+
+I built this with Claude Code. The notes we work from, with a full map of the code, are in [`CLAUDE.md`](CLAUDE.md).
+
+## Run it yourself
+
+You need [Rust](https://rustup.rs).
 
 ```bash
+git clone https://github.com/CPoooo/undead-horizon.git
+cd undead-horizon
 rustup target add wasm32-unknown-unknown
-cargo install trunk
-trunk serve --release   # http://127.0.0.1:8080
+cargo install trunk --version 0.21.14 --locked
+trunk serve --release
 ```
 
-## Backend
+It opens at http://127.0.0.1:8080. Keep that Trunk version: a newer one breaks the sign-in code.
 
-Accounts, profiles, saves and the leaderboard run on [Neon](https://neon.com): Managed Auth (Better Auth), Postgres, and a Neon Function API (`server/`). See `CLAUDE.md` for deploy commands.
-
-```bash
-npm install
-npm run db:schema     # apply server/schema.sql
-npm run deploy:api    # deploy neon.ts (auth + api function)
-npm run build:cloud   # rebuild ui/cloud.js after editing ui/cloud-src.js
-```
-
-## Code layout
-
-| File | Purpose |
-| --- | --- |
-| `src/main.rs` | Browser bootstrap, input (keyboard, mouse, touch), main loop, JS UI bridge |
-| `src/game.rs` | Simulation: player, zombies AI, weapons, powers, waves, pickups, spatial hash grid |
-| `src/render.rs` | Canvas2D renderer: 2.5D world, lighting, particles, HUD, level-up cards |
-| `src/audio.rs` | Procedural WebAudio sound effects and adaptive music |
-| `src/content.rs` | Difficulties, guns, cosmetics, perks, boss variants, campaign chapters |
-| `src/upgrades.rs` | Upgrade and superpower definitions and weighted offer rolls |
-| `src/world.rs` | Infinite deterministic world generation and collision |
-| `server/` | Neon Function API (Hono + Postgres), schema, server-side prices |
-| `index.html`, `ui/` | Lobby, shop, locker, story, pause/save, leaderboard (data layer in `ui/app.js`) |
+`cargo test --release` runs 58 tests of the game's rules, without a browser.
