@@ -2,6 +2,9 @@
 //! into `Action`s through a rebindable table; gamepads and touch buttons push
 //! actions directly. The sim only ever sees actions.
 
+use crate::game::Input;
+use crate::math::*;
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Action {
     Up,
@@ -211,9 +214,128 @@ impl Bindings {
     }
 }
 
+/// How far a right-side touch moves before it's a drag, and how long it can
+/// last and still be a tap.
+const TAP_SLOP: f32 = 14.0;
+const TAP_MS: f64 = 350.0;
+/// The floating stick's throw, in CSS px.
+const STICK_R: f32 = 60.0;
+
+/// Touch gestures. The left half is a floating stick and a right-side tap
+/// dashes, as always; but a right-side *drag* is a stick too, so one thumb on
+/// either side can play. With a stick held, a touch on the other half dashes
+/// at once (no waiting to see whether it's a tap).
+impl Input {
+    fn grab_stick(&mut self, id: i32, at: V2, right: bool) {
+        self.joy_id = Some(id);
+        self.joy_origin = at;
+        self.joy_pos = at;
+        self.joy_right = right;
+        self.touch_active = true;
+        self.touch_move = V2::ZERO;
+    }
+
+    pub fn touch_down(&mut self, id: i32, p: V2, screen_w: f32, now: f64) {
+        let right = p.x >= screen_w * 0.5;
+        if self.joy_id.is_some() {
+            if right != self.joy_right {
+                self.dash_req = true;
+            }
+        } else if right {
+            self.tap = Some((id, p, now));
+        } else {
+            self.grab_stick(id, p, false);
+        }
+    }
+
+    pub fn touch_drag(&mut self, id: i32, p: V2) {
+        if let Some((tid, at, _)) = self.tap {
+            if tid == id && self.joy_id.is_none() && p.dist(at) > TAP_SLOP {
+                self.tap = None;
+                self.grab_stick(id, at, true);
+            }
+        }
+        if self.joy_id != Some(id) {
+            return;
+        }
+        let mut d = p - self.joy_origin;
+        if d.len() > STICK_R {
+            // floating stick: drag the origin along
+            self.joy_origin += d.norm() * (d.len() - STICK_R);
+            d = p - self.joy_origin;
+        }
+        self.joy_pos = p;
+        self.touch_move = d * (1.0 / STICK_R);
+    }
+
+    /// `cancelled`: the system took the touch away, so it's never a tap.
+    pub fn touch_up(&mut self, id: i32, now: f64, cancelled: bool) {
+        if let Some((tid, _, at)) = self.tap {
+            if tid == id {
+                self.tap = None;
+                if !cancelled && now - at <= TAP_MS {
+                    self.dash_req = true;
+                }
+            }
+        }
+        if self.joy_id == Some(id) {
+            self.joy_id = None;
+            self.touch_active = false;
+            self.touch_move = V2::ZERO;
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const W: f32 = 390.0;
+
+    #[test]
+    fn a_left_drag_moves_and_a_right_tap_dashes() {
+        let mut i = Input::default();
+        i.touch_down(1, v2(90.0, 600.0), W, 0.0);
+        i.touch_drag(1, v2(150.0, 600.0));
+        assert!(i.touch_active && i.touch_move.x > 0.9);
+        // the other thumb dashes the moment it lands
+        i.touch_down(2, v2(300.0, 600.0), W, 100.0);
+        assert!(std::mem::take(&mut i.dash_req), "two-thumb dash is instant");
+        i.touch_up(2, 150.0, false);
+        assert!(!i.dash_req, "and only fires once");
+        i.touch_up(1, 900.0, false);
+        assert!(!i.touch_active && i.touch_move == V2::ZERO && !i.dash_req);
+        // a tap with nothing else held
+        i.touch_down(3, v2(300.0, 600.0), W, 1000.0);
+        assert!(!i.dash_req);
+        i.touch_up(3, 1080.0, false);
+        assert!(i.dash_req);
+    }
+
+    #[test]
+    fn one_thumb_on_the_right_can_steer_without_dashing() {
+        let mut i = Input::default();
+        i.touch_down(1, v2(320.0, 600.0), W, 0.0);
+        i.touch_drag(1, v2(325.0, 603.0));
+        assert!(!i.touch_active, "a wobble isn't a drag yet");
+        i.touch_drag(1, v2(320.0, 540.0));
+        assert!(i.touch_active && i.touch_move.y < -0.9, "it steers");
+        // the left thumb is now the dash side
+        i.touch_down(2, v2(60.0, 600.0), W, 200.0);
+        assert!(std::mem::take(&mut i.dash_req));
+        i.touch_up(1, 300.0, false);
+        assert!(!i.dash_req && !i.touch_active, "letting go of the stick doesn't dash");
+    }
+
+    #[test]
+    fn resting_or_cancelled_touches_never_dash() {
+        let mut i = Input::default();
+        i.touch_down(1, v2(320.0, 600.0), W, 0.0);
+        i.touch_up(1, 2000.0, false);
+        i.touch_down(2, v2(320.0, 600.0), W, 3000.0);
+        i.touch_up(2, 3050.0, true);
+        assert!(!i.dash_req);
+    }
 
     #[test]
     fn defaults_and_rebinding() {

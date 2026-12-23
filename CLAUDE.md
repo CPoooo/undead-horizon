@@ -1,7 +1,7 @@
 # Undead Horizon — project notes for Claude
 
 Infinite 2.5D top-down zombie survival in Rust + WebAssembly (Canvas2D, procedural WebAudio), with online co-op, three game loops (Infinite/Campaign horde, Outbreak, Siege), a walkable social Home Base with AI vendors, and a Neon backend.
-Live at https://cpoooo.github.io/undead-horizon/ (deployed by `.github/workflows/pages.yml` on every push to `main`).
+Live at https://cpoooo.github.io/undead-horizon/ (deployed by `.github/workflows/pages.yml` on every push to `main`; pull requests run `check.yml`: native tests, a warning-free wasm build, and the `first-minutes` and `mobile-hud` browser suites).
 
 _Last full status update: 2026-10-11 (latest commit at that time: `e1beb25`)._
 
@@ -68,7 +68,7 @@ _Written 2026-10-11 at commit `83f1dea` (plus this doc update). Read this sectio
 ```bash
 cd ~/undead-horizon && git pull && git log --oneline -5
 cargo build --target wasm32-unknown-unknown --release 2>&1 | grep -E "^(warning|error)"   # must print nothing
-cargo test --release                                     # 58 tests
+cargo test --release                                     # 66 tests
 for f in ui/*.js; do node --check "$f"; done
 trunk build --release                                    # writes dist/
 (cd dist && python3 -m http.server 8765 &)               # serve for e2e
@@ -88,6 +88,7 @@ node tests/e2e/<suite>.mjs                               # or: npm run e2e (all 
 - **E2E accounts hit the live social server and auth** (`uh-test-*@example.com`). Party joins occasionally time out, so rerun once before debugging. Suites fail only on page errors (404s from undeployed routes are tolerated).
 - **The level-up screen freezes the sim:** don't let the Home Base drop XP (it doesn't: `spawn_gem` is a no-op in the hub). Tests that farm kills must pick cards (`Digit1`).
 - **The UI → game command queue runs before net messages each frame,** so a `coop|…late=1` start lands before the late-join sync.
+- **The lobby must never wait for the network.** `Data.init` shows the local profile at once; `ui/cloud.js` (a fifth of the download) loads after the lobby is up, and the account arrives later through `onAccount`. Only a browser that was signed in last time (`undeadHorizon.signedIn`) waits, for 2.5s at most. The death screen works the same way: show it first, fill in the board and rewards when they land (`overTurn` drops replies that belong to an earlier run).
 - **CLUSTER sizes:** `CLUSTER_W`/`CLUSTER_H` in `src/hud_layout.rs` must match the `#touch-ui` box in `ui/style.css`.
 - **Trunk is pinned to v0.21.14 in CI, and UI scripts are `data-no-minify`:** a newer trunk's JS minifier turned `get cloud()` into a plain method, so `Data.cloud` was always truthy and the account panel broke for signed-out players (it showed only "Your account"). Don't unpin it or drop the attribute without checking that `dist/app-*.js` still contains `get cloud(`.
 - **Bump `PROTOCOL` (net) / `SAVE_VERSION` (saves)** whenever their formats change. They are 15 and 3 now.
@@ -189,7 +190,7 @@ npm run build:cloud                                # after editing ui/cloud-src.
 
 **End-to-end (Playwright, real Chromium):**
 - First serve `dist/` on :8765 with `cd dist && python3 -m http.server 8765`, then run `npm run e2e`.
-- Suites, in order: `turn`, `coop`, `chat-voice`, `outbreak`, `hub`, `career`, `photo`, `nemesis`, `event`, `mobile-hud`, `saves`, `invite`. Shared helpers are in `tests/e2e/lib.mjs`. Screenshots go to `tests/e2e/out/`.
+- Suites, in order: `first-minutes` (a stranger with no network: lobby, PLAY on screen at six sizes, one thumb, rotation, three deaths and restarts), `turn`, `coop`, `chat-voice`, `outbreak`, `hub`, `career`, `photo`, `nemesis`, `event`, `mobile-hud`, `saves`, `invite`. Shared helpers are in `tests/e2e/lib.mjs`. Screenshots go to `tests/e2e/out/`.
 - `coop`, `chat-voice` and `turn` sign up fresh accounts (`uh-test-<name>-<ts>@example.com`) against the live Neon Auth and social server.
 - Suites fail only on page errors. Failed fetches (e.g. routes not deployed yet) are logged but tolerated.
 - WSL without system libnss3: extract the `libnss3`/`libnspr4` debs into `~/.cache/uh-libs` (or set `UH_LIBS`). `UH_CHROME` overrides the Chromium path.
@@ -424,10 +425,16 @@ npm run build:cloud                                # after editing ui/cloud-src.
   - **Bottom-right thumb cluster** (`#touch-ui`, absolute positions in `ui/style.css`): DASH, ☢ above it, Q diagonally up-left, USE / READY beside DASH. ☢ and Q show charge/cooldown rings from the game's `abil` event (`ult|abilK|cd|icon|active`); the canvas copies are hidden on touch. `CLUSTER_W`/`CLUSTER_H` in `hud_layout.rs` must match the CSS box.
   - **Siege build bar:** full width above the cluster (portrait), or bottom-centre left of it (landscape). Portal labels are clamped into the free area.
   - **Outbreak:** points/weapon/perks above the cluster (portrait) or left of it (landscape); power-up timers under the stack.
+  - **Tutorial card, wave banner, callouts:** `tutorial_card`, `banner_y`/`banner_w` and `callout_pos` in `hud_layout.rs`. In portrait the card uses the empty status stack, banners sit under the minimap and shrink to fit, and multi-kills sit beside it.
+  - **Touch gestures** (`Input::touch_down/drag/up` in `input.rs`): the left half is a stick and a right tap dashes, but a right-side drag is a stick too, so one thumb on either side can play.
   - **Subtitles** (`#subs`) lift above the build bar and the cluster (`body[data-mode]`).
 - **Level-up tray** (`Game::levelup_layout`/`levelup_title`): three wide cards low on the screen with a light dim, so the player stays visible; buttons above (phones) or below (desktop) the cards; phone landscape puts the title on the buttons' row. The thumb cluster hides meanwhile (`levelup` UI event → `body.levelup`).
 - A native test (`hud_layout::tests`) checks for overlaps on six phone sizes, and that the level-up tray and chest strip stay off the player. The e2e `mobile-hud.mjs` checks portrait, landscape and small phones.
 - Fixed along the way: on short landscape phones (≤400px tall) the Siege portal labels called `f32::clamp` with min > max, which crashed the game.
+
+### 7.1c The first run
+- `Game::first_run` is set only when the tutorial starts (a player's first solo Infinite run, until they finish the tutorial). `ease_in()` goes 0 → 1 over three minutes and scales wave size (from 60%), damage taken (from 40%), gem XP (from 160%, so the first power still comes early) and the first boss's health (from 65%), and holds back horde rushes. It is exactly 1 for every other run: Difficulty 2.0 is untouched.
+- Each tutorial step names one control for the device in use (`tutorial::step_text`), and the dash step gives way after 12s.
 
 ### 7.2 Home Base (Destiny-style social hub)
 Files: `modes/hub.rs`, `render_hub.rs`, `assets/maps/hub.json`, the stall UI in `ui/app.js`, `server/vendor.ts`.

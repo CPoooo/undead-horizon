@@ -257,11 +257,12 @@ fn run() -> Result<(), JsValue> {
         });
     }
 
-    // ---------------- touch: left half = floating joystick, right half tap = dash
+    // ---------------- touch: a floating stick and a tap to dash (gestures live in input.rs)
     {
         let g = game.clone();
         listen(&canvas_t, "touchstart", move |e: TouchEvent| {
             e.prevent_default();
+            let now = e.time_stamp();
             let Ok(mut g) = g.try_borrow_mut() else {
                 return;
             };
@@ -284,15 +285,7 @@ fn run() -> Result<(), JsValue> {
                     if g.siege.is_some() && g.phase == Phase::Playing && (p.y > g.screen.y - 260.0 || (g.siege.as_ref().is_some_and(|s| s.build_sel.is_some()) && p.x >= w * 0.5)) {
                         g.input.clicks.push(p);
                     }
-                    if p.x < w * 0.5 && g.input.joy_id.is_none() {
-                        g.input.joy_id = Some(t.identifier());
-                        g.input.joy_origin = p;
-                        g.input.joy_pos = p;
-                        g.input.touch_active = true;
-                        g.input.touch_move = math::V2::ZERO;
-                    } else if p.x >= w * 0.5 {
-                        g.input.dash_req = true;
-                    }
+                    g.input.touch_down(t.identifier(), p, w, now);
                 }
             }
         });
@@ -307,19 +300,7 @@ fn run() -> Result<(), JsValue> {
             let list = e.changed_touches();
             for i in 0..list.length() {
                 if let Some(t) = list.item(i) {
-                    if Some(t.identifier()) == g.input.joy_id {
-                        let p = v2(t.client_x() as f32, t.client_y() as f32);
-                        let mut d = p - g.input.joy_origin;
-                        let max = 60.0;
-                        if d.len() > max {
-                            // floating stick: drag the origin along
-                            let excess = d.norm() * (d.len() - max);
-                            g.input.joy_origin += excess;
-                            d = p - g.input.joy_origin;
-                        }
-                        g.input.joy_pos = p;
-                        g.input.touch_move = d * (1.0 / max);
-                    }
+                    g.input.touch_drag(t.identifier(), v2(t.client_x() as f32, t.client_y() as f32));
                 }
             }
         });
@@ -328,17 +309,14 @@ fn run() -> Result<(), JsValue> {
         let g = game.clone();
         listen(&canvas_t, name, move |e: TouchEvent| {
             e.prevent_default();
+            let now = e.time_stamp();
             let Ok(mut g) = g.try_borrow_mut() else {
                 return;
             };
             let list = e.changed_touches();
             for i in 0..list.length() {
                 if let Some(t) = list.item(i) {
-                    if Some(t.identifier()) == g.input.joy_id {
-                        g.input.joy_id = None;
-                        g.input.touch_active = false;
-                        g.input.touch_move = math::V2::ZERO;
-                    }
+                    g.input.touch_up(t.identifier(), now, name == "touchcancel");
                 }
             }
         });

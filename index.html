@@ -7,7 +7,7 @@
   <title>Undead Horizon</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Creepster&family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Creepster&family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
   <link data-trunk rel="rust" data-wasm-opt="3" />
   <link data-trunk rel="css" href="ui/style.css" />
   <link data-trunk rel="copy-file" href="assets/favicon.svg" />
@@ -100,7 +100,7 @@
         </div>
         <button id="daily-btn" class="btn blue" style="margin-top:10px">☀️ Daily Run</button>
 
-        <span class="tip-wrap"><button id="play" class="btn play-big">▶ PLAY</button><span class="tip" id="play-tip" role="tooltip"></span></span>
+        <span class="tip-wrap play-dock"><button id="play" class="btn play-big">▶ PLAY</button><span class="tip" id="play-tip" role="tooltip"></span></span>
         <button id="hub-btn" class="btn secondary" style="margin-top:10px">🏠 Enter Home Base</button>
         <button id="install-btn" class="btn small secondary" style="margin-top:8px;display:none">📲 Install the game</button>
         <button id="tune-btn" class="btn small secondary" style="margin-top:8px" title="Change the lobby music">🎵 Graveyard Shuffle ▸</button>
@@ -282,14 +282,14 @@
         <div class="stat"><div class="v" id="s-time">0:00</div><div class="k">Survived</div></div>
       </div>
       <div id="go-squad"></div>
-      <div id="go-lb-wrap">
-        <h2 style="margin-top:16px">🏆 Leaderboard</h2>
-        <div id="lb-over"></div>
-      </div>
-      <div class="row">
+      <div class="row go-actions">
         <button id="again" class="btn">↻ PLAY AGAIN</button>
         <button id="next-ch" class="btn gold" style="display:none">Next chapter ▶</button>
         <button id="tomenu" class="btn secondary">Main menu</button>
+      </div>
+      <div id="go-lb-wrap">
+        <h2 style="margin-top:16px">🏆 Leaderboard</h2>
+        <div id="lb-over"></div>
       </div>
       <div class="footer"><span class="kbd">Enter</span> to play again</div>
     </div>
@@ -346,7 +346,9 @@
   </div>
 
   <script data-trunk data-no-minify src="ui/config.js"></script>
-  <script data-trunk data-no-minify src="ui/cloud.js"></script>
+  <!-- the biggest script, and only accounts need it: the type keeps it from
+       loading here; ui/app.js loads it once the lobby is up -->
+  <script data-trunk data-no-minify id="cloud-js" type="text/plain" src="ui/cloud.js"></script>
   <script data-trunk data-no-minify src="ui/i18n.js"></script>
   <script data-trunk data-no-minify src="ui/progression.js"></script>
   <script data-trunk data-no-minify src="ui/app.js"></script>
