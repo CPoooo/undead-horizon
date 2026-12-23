@@ -332,6 +332,11 @@ pub struct Input {
     pub joy_id: Option<i32>,
     pub joy_origin: V2,
     pub joy_pos: V2,
+    /// the stick was started on the right half (one-thumb play)
+    pub joy_right: bool,
+    /// a right-side touch that is still either a tap (dash) or a drag (stick):
+    /// (touch id, where, when in ms)
+    pub tap: Option<(i32, V2, f64)>,
     /// interact held (rebuilding barricades)
     pub use_down: bool,
     /// gamepad: left stick (move), right stick (aim), trigger held
@@ -560,6 +565,8 @@ pub struct Game {
     /// death recap: (time, source, damage) over the last few seconds
     pub dmg_log: Vec<(f32, String, f32)>,
     pub want_tutorial: bool,
+    /// a player's first Infinite run: `ease_in` softens its opening
+    pub first_run: bool,
     pub relics: content::RelicBonus,
     pub camo: usize,
     /// kills per enemy kind and bosses felled this run (achievements, bestiary)
@@ -744,6 +751,7 @@ impl Game {
             death_cause: String::new(),
             dmg_log: Vec::new(),
             want_tutorial: false,
+            first_run: false,
             relics: content::RelicBonus::default(),
             camo: 0,
             kind_kills: [0; 15],
@@ -913,6 +921,7 @@ impl Game {
         self.mutators = content::Mutators::default();
         self.daily.clear();
         self.want_tutorial = false;
+        self.first_run = false;
         self.mode = Mode::Infinite;
         self.pending_chapter = 0;
         self.nemesis = None;
@@ -1030,6 +1039,7 @@ impl Game {
         self.mode.hooks().on_start(self);
         if self.want_tutorial && self.mode == Mode::Infinite {
             self.want_tutorial = false;
+            self.first_run = true;
             self.start_tutorial();
         }
         self.audio.play(Sfx::UiSelect);
@@ -3147,7 +3157,7 @@ impl Game {
         if self.player.iframes > 0.0 || self.player.dash_t > 0.0 || self.player.downed || self.player.dead {
             return;
         }
-        let dmg = self.shield_block(dmg, from);
+        let dmg = self.shield_block(dmg, from) * (0.4 + 0.6 * self.ease_in());
         // death recap: who's been hurting us
         let src = self
             .zombies
@@ -3961,8 +3971,9 @@ impl Game {
         }
         let ppos = self.player.pos;
         if picked > 0 {
-            // team xp: everybody levels from every gem
-            self.player.xp += gained;
+            // team xp: everybody levels from every gem (a first run's smaller
+            // waves pay more, so its first power comes just as soon)
+            self.player.xp += gained * (1.6 - 0.6 * self.ease_in());
             self.sfx(Sfx::Pickup, ppos);
             if let Some(net) = &mut self.net {
                 net.event(|w| {
@@ -4950,6 +4961,47 @@ mod tests {
         g.tick_tutorial(0.1);
         assert!(g.tutorial.is_none());
         assert!(g.ui_out.iter().any(|e| e.0 == "tutorial"));
+    }
+
+    /// The dash step gives way instead of blocking the rest of the tutorial.
+    #[test]
+    fn tutorial_never_gets_stuck_on_dash() {
+        let mut g = Game::new(33);
+        g.start("diff=survivor;tutorial=1");
+        g.player.pos = v2(400.0, 0.0);
+        g.tick_tutorial(0.1);
+        for _ in 0..13 {
+            g.tick_tutorial(1.0);
+        }
+        assert_eq!(g.tutorial.as_ref().unwrap().step, 2);
+    }
+
+    /// Only a first run is eased in, and it reaches full strength.
+    #[test]
+    fn first_run_ramps_up_and_later_runs_start_at_full_strength() {
+        let wave = |opts: &str, t: f32| {
+            let mut g = Game::new(5);
+            g.start(opts);
+            g.time = t;
+            g.start_wave(3);
+            let hp = g.player.hp;
+            g.hurt_player(20.0, g.player.pos + v2(10.0, 0.0));
+            (g.wave.total, hp - g.player.hp)
+        };
+        let (n0, d0) = wave("diff=survivor;tutorial=1", 0.0);
+        let (n1, d1) = wave("diff=survivor;tutorial=1", 75.0);
+        let (n2, d2) = wave("diff=survivor;tutorial=1", 200.0);
+        let full = wave("diff=survivor", 0.0);
+        assert!(n0 < n1 && n1 < n2 && d0 < d1 && d1 < d2, "it ramps: {n0} {n1} {n2}, {d0} {d1} {d2}");
+        assert_eq!((n2, d2), full, "and ends at the real difficulty");
+        // a first run is never remembered by the next one
+        let mut g = Game::new(5);
+        g.start("diff=survivor;tutorial=1");
+        g.start("diff=survivor");
+        assert_eq!(g.ease_in(), 1.0);
+        // other modes keep their own opening
+        g.start("mode=campaign;diff=survivor;tutorial=1");
+        assert_eq!(g.ease_in(), 1.0);
     }
 
     /// Perf budget: 1,000 zombies must simulate well under a 60 fps frame.
