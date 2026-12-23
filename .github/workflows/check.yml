@@ -1,0 +1,60 @@
+name: Check
+
+# Every pull request: native sim tests, a warning-free wasm build, and a real
+# browser playing the first two minutes. Nothing here signs up an account.
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rust:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --release
+      - name: No warnings in the wasm build
+        run: RUSTFLAGS="-D warnings" cargo check --release --target wasm32-unknown-unknown
+
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - uses: jetli/trunk-action@v0.5.0
+        with:
+          version: v0.21.14 # same pin as pages.yml
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci && npm run build:cloud
+      - run: for f in ui/*.js; do node --check "$f"; done
+      - run: trunk build --release
+      - run: npx playwright install --with-deps chromium
+      - name: Play it
+        run: |
+          (cd dist && python3 -m http.server 8765 >/dev/null 2>&1 &)
+          sleep 2
+          node tests/e2e/first-minutes.mjs
+          node tests/e2e/mobile-hud.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screenshots
+          path: tests/e2e/out
+          if-no-files-found: ignore
