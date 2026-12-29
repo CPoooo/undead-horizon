@@ -22,7 +22,7 @@ impl Game {
         let w = (lvl - 1) as f32;
         let base_total = 12.0 + 7.0 * w + w.powf(1.45);
         let camp = if self.is_campaign() { 0.85 } else { 1.0 };
-        self.wave.total = (base_total * self.difficulty().count * camp) as u32;
+        self.wave.total = (base_total * self.difficulty().count * camp * (0.6 + 0.4 * self.ease_in())) as u32;
         self.wave.spawned = 0;
         self.wave.timer = 0.6;
         let boss = self.is_boss_wave(n);
@@ -79,6 +79,7 @@ impl Game {
     pub(crate) fn spawn_boss(&mut self, var: BossVar, pos: V2) {
         self.spawn_zombie(ZKind::Boss, pos);
         let (hm, r, sm) = var.stats();
+        let hm = hm * (0.65 + 0.35 * self.ease_in());
         if let Some(z) = self.zombies.last_mut() {
             z.boss_var = var;
             z.hp *= hm;
@@ -138,7 +139,8 @@ impl Game {
         let n = self.wave.n;
         let lvl = self.scale_n();
         let max_alive = (150 + 8 * lvl).min(340);
-        if n > 0 && self.director_tick() && self.wave.spawned < self.wave.total {
+        // the director still ticks on a first run, but holds its rushes back at first
+        if n > 0 && self.director_tick() && self.wave.spawned < self.wave.total && self.ease_in() > 0.6 {
             self.horde_rush();
         }
         self.update_volleys();

@@ -512,21 +512,11 @@ impl Game {
         }
         if let Some(tu) = &self.tutorial {
             if self.phase == Phase::Playing {
-                let (title, how) = crate::tutorial::STEPS[tu.step.min(crate::tutorial::STEPS.len() - 1)];
+                let (title, how) = crate::tutorial::step_text(tu.step, self.device());
                 let font = "'Inter','Segoe UI',system-ui,sans-serif";
                 let lay = self.hud_layout();
-                // phones: landscape in the stack column; portrait under the minimap
-                let (x, y, bw) = if lay.landscape {
-                    (lay.stack_x, lay.stack_end + 4.0, lay.stack_w)
-                } else if lay.compact {
-                    let (_, my, mr) = lay.minimap;
-                    let bw = w - 24.0;
-                    (12.0, my + mr + 10.0, bw)
-                } else {
-                    let bw = (w * 0.9).min(560.0);
-                    (w * 0.5 - bw * 0.5, 96.0, bw)
-                };
-                round_rect(c, x, y, bw, 54.0, 12.0);
+                let (x, y, bw, bh) = self.tutorial_card(&lay);
+                round_rect(c, x, y, bw, bh, 12.0);
                 c.set_fill_style_str("rgba(8,12,22,0.85)");
                 c.fill();
                 c.set_stroke_style_str("#7ad7ff");
@@ -534,12 +524,20 @@ impl Game {
                 c.stroke();
                 c.set_text_align("center");
                 c.set_text_baseline("middle");
-                c.set_font(&format!("800 14px {}", font));
+                c.set_font(&format!("800 13px {}", font));
                 c.set_fill_style_str("#7ad7ff");
-                text(c, &format!("TUTORIAL {}/{} · {}", tu.step + 1, crate::tutorial::STEPS.len(), title), w * 0.5, y + 17.0);
-                c.set_font(&format!("600 {}px {}", if w < 640.0 { 11 } else { 13 }, font));
-                c.set_fill_style_str("#e8f0ff");
-                text(c, how, w * 0.5, y + 37.0);
+                let mid = x + bw * 0.5;
+                text(c, &format!("{} · {}/{}", title, tu.step + 1, crate::tutorial::STEPS), mid, y + 17.0);
+                // as large as fits on one line
+                let mut px = if lay.compact { 17.0 } else { 18.0 };
+                c.set_font(&format!("700 {}px {}", px, font));
+                let tw = c.measure_text(how).map(|m| m.width() as f32).unwrap_or(0.0);
+                if tw > bw - 20.0 {
+                    px = (px * (bw - 20.0) / tw).floor().max(12.0);
+                    c.set_font(&format!("700 {}px {}", px, font));
+                }
+                c.set_fill_style_str("#ffffff");
+                text(c, how, mid, y + bh - 20.0);
             }
         }
         if let Some(bi) = &self.boss_intro {
@@ -2730,9 +2728,10 @@ impl Game {
             let alpha = if k > 1.0 { (1.4 - k) / 0.4 } else { 1.0 };
             c.set_global_alpha(d(alpha.clamp(0.0, 1.0)));
             c.set_text_align("center");
-            c.set_font(&format!("italic 900 {}px {}", ((if small { 30.0 } else { 44.0 }) * pop).round(), font));
+            c.set_font(&format!("italic 900 {}px {}", ((if small { 28.0 } else { 44.0 }) * pop).round(), font));
             c.set_fill_style_str(co.color);
-            outlined(c, co.text, w * 0.5, h * 0.3, 7.0);
+            let (ox, oy) = self.callout_pos(&lay);
+            outlined(c, co.text, ox, oy, 7.0);
             c.set_global_alpha(1.0);
             c.set_text_align("right");
         }
@@ -2964,8 +2963,17 @@ impl Game {
             };
             let sz = if small { 34.0 } else { 58.0 };
             c.save();
-            // on touch screens keep banners clear of the minimap (top-right)
-            let by = if self.input.is_touch { (h * 0.3).max(300.0).min(h * 0.45) } else { h * 0.3 };
+            let by = self.banner_y(&lay);
+            // long titles and story lines shrink to fit instead of running off
+            // the screen or under the minimap
+            let room = self.banner_w(&lay);
+            let fit = |px: f32, weight: u32, s: &str, min: f32| {
+                c.set_font(&format!("{} {}px {}", weight, px, font));
+                let tw = c.measure_text(s).map(|m| m.width() as f32).unwrap_or(0.0);
+                if tw > room { (px * room / tw).max(min) } else { px }
+            };
+            let sz = fit(sz, 900, &b.title, 18.0);
+            let sub_px = fit(if small { 14.0 } else { 17.0 }, 600, &b.sub, 10.0);
             let _ = c.translate(d(w * 0.5), d(by));
             let _ = c.scale(d(0.6 + 0.4 * k_in), d(0.6 + 0.4 * k_in));
             c.set_global_alpha(d(k_out * (b.t / 0.15).min(1.0)));
@@ -2975,7 +2983,7 @@ impl Game {
             c.set_fill_style_str(b.color);
             c.set_stroke_style_str("rgba(0,0,0,0.85)");
             outlined(c, &b.title, 0.0, 0.0, 8.0);
-            c.set_font(&format!("600 {}px {}", if small { 13 } else { 17 }, font));
+            c.set_font(&format!("600 {}px {}", sub_px, font));
             c.set_fill_style_str("#d8e0f0");
             outlined(c, &b.sub, 0.0, sz * 0.75, 4.0);
             c.restore();

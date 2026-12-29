@@ -260,7 +260,7 @@
   function renderParty() {
     const box = $('party-box');
     if (!box) return;
-    if (!window.UHCloud) { box.innerHTML = ''; return; }
+    if (!window.UHCloud && !window.UHCloudPending) { box.innerHTML = ''; return; }
     if (!signedIn()) {
       box.innerHTML = `<div class="party empty-party"><b>👥 Co-op</b><span>Sign in to party up with up to 3 friends.</span>
         <button class="btn small secondary" data-signin>Sign in</button></div>`;
@@ -338,7 +338,7 @@
   function renderFriends() {
     const el = $('friends');
     if (!el) return;
-    if (!window.UHCloud) { el.innerHTML = '<div class="empty">Friends need the online backend.</div>'; return; }
+    if (!window.UHCloud && !window.UHCloudPending) { el.innerHTML = '<div class="empty">Friends need the online backend.</div>'; return; }
     if (!signedIn()) { el.innerHTML = '<div class="empty">Sign in to add friends and play co-op.<br><br><button class="btn small blue" data-signin>Sign in</button></div>'; return; }
     if (S.status !== 'online' || !S.me) { el.innerHTML = '<div class="empty">⏳ Connecting to the lobby server…</div>'; return; }
     const s = S.social;

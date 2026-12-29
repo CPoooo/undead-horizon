@@ -228,6 +228,28 @@
     return lb.slice(0, 10);
   };
 
+  // Never let the page wait on the network without a limit: resolves with the
+  // promise's value, or undefined after `ms`.
+  const within = (p, ms) => Promise.race([p, new Promise((res) => setTimeout(res, ms))]);
+  const SIGNED_IN_KEY = 'undeadHorizon.signedIn';
+  // ui/cloud.js is a fifth of the download and only accounts need it, so it loads
+  // after the lobby is up (first thing, for a browser that was signed in last
+  // time). Until it's in, or has failed, accounts are "pending".
+  window.UHCloudPending = !window.UHCloud && !!(window.UH_CONFIG?.apiBase && window.UH_CONFIG?.authUrl);
+  let loadCloud = () => {};
+  const cloudReady = new Promise((res) => {
+    if (!window.UHCloudPending) { res(); return; }
+    loadCloud = () => {
+      loadCloud = () => {};
+      const tag = document.getElementById('cloud-js');
+      const s = document.createElement('script');
+      s.onload = s.onerror = () => { window.UHCloudPending = false; res(); };
+      if (tag.integrity) s.integrity = tag.integrity;
+      s.src = tag.src;
+      document.head.appendChild(s);
+    };
+  });
+
   // Data layer. Signed out it uses browser storage. Signed in (window.UHCloud,
   // see ui/cloud-src.js), every mutation goes through the server, which checks
   // prices, ownership and coin rewards.
@@ -235,9 +257,28 @@
     profile: null,
     get cloud() { return window.UHCloud && window.UHCloud.user ? window.UHCloud : null; },
     get globalBoard() { return !!window.UHCloud; },
-    async init() {
-      if (window.UHCloud) await window.UHCloud.restore();
-      await this.reload();
+    /** Local profile first, so the lobby never waits for the network. Then
+     *  `connect` finds out who's signed in; only a browser that was signed in
+     *  last time waits for that, and not for long. */
+    async init(onAccount) {
+      this.profile = localProfile();
+      const connected = this.connect(onAccount);
+      if (!store.get(SIGNED_IN_KEY, false)) return;
+      loadCloud();
+      await within(connected, 2500);
+    },
+    async connect(onAccount) {
+      await cloudReady;
+      const restored = window.UHCloud ? window.UHCloud.restore() : Promise.resolve(false);
+      // a sign-in server that never answers must not cost guests their bonus
+      const answered = await within(restored.then(() => true, () => true), 8000);
+      if (this.cloud) await this.reload();
+      await this.welcome();
+      store.set(SIGNED_IN_KEY, !!this.cloud);
+      onAccount();
+      if (!answered) restored.then(async (ok) => { if (ok) { await this.reload(); store.set(SIGNED_IN_KEY, true); onAccount(); } }).catch(() => {});
+    },
+    async welcome() {
       // welcome back: a gentle bonus after 3+ days away (never a lost streak)
       const last = settings.lastSeen || 0;
       settings.lastSeen = Date.now(); saveSettings();
@@ -540,7 +581,7 @@
   const isTouch = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
   if (isTouch) {
     document.body.classList.add('touch');
-    $('controls-help').innerHTML = '<span>👈 Left side</span><b>Drag to move</b><span>👉 Right side</span><b>Tap to dash</b><span>☢️</span><b>Ultimate when charged</b><span>🎯</span><b>Aiming &amp; firing are automatic</b>';
+    $('controls-help').innerHTML = '<span>👆 Drag</span><b>Move (either side)</b><span>👉 Tap right side</span><b>Dash (or the DASH button)</b><span>☢️</span><b>Ultimate when charged</b><span>🎯</span><b>Aiming &amp; firing are automatic</b>';
     send('touch|1');
   }
   const equipString = () => {
@@ -853,6 +894,7 @@
     renderLB($('lb-menu'));
   });
   async function renderLB(el, highlightId) {
+    if (window.UHCloudPending) { el.innerHTML = '<div class="empty">Loading the board…</div>'; return; }
     let lb = [];
     let filter = el.id === 'lb-menu' ? lbFilter : 'all';
     if (filter === 'daily') filter = 'daily:' + window.UHProg.dayKey();
@@ -1002,12 +1044,13 @@
 
   let dailyOverride = '';
   async function start() {
+    overTurn++; // replies still on their way belong to the last run
     const name = playerName();
     settings.name = name; saveSettings();
     $('name').blur();
     if (settings.mode === 'campaign') await showStory(settings.chapter, 'intro', 'Begin ▶');
     // a new run of this mode overwrites that mode's save (warned in the Play tooltip)
-    await Data.discardSave(settings.mode).catch((e) => console.warn(e));
+    await within(Data.discardSave(settings.mode).catch((e) => console.warn(e)), 1500);
     const best = settings.mode === 'infinite' ? await personalBest(name) : 0;
     runCtx = { mode: settings.mode, chapter: settings.chapter, diff: settings.diff };
     state = 'playing';
@@ -1340,16 +1383,49 @@
       : `Saves to your ${label} slot (one save per game type). Your other saves are untouched.`;
   }
 
+  // What a run paid out (coins, XP, levels, relics, achievements).
+  function renderEarned(s, result) {
+    $('earned').textContent = result.coins ? `+🪙 ${result.coins} coins` : '';
+    const cr = result.career;
+    if (cr) {
+      const bits = [`+${cr.xp.toLocaleString()} XP`];
+      if (cr.levelsGained?.length) bits.push(`⬆️ Account level ${cr.levelsGained[cr.levelsGained.length - 1]} (+🪙 ${cr.coins})`);
+      if (cr.relics?.length) bits.push(`🏺 ${cr.relics.length} relic${cr.relics.length > 1 ? 's' : ''} found`);
+      if (cr.live?.challenges?.length) bits.push(`🎯 ${cr.live.challenges.length} challenge${cr.live.challenges.length > 1 ? 's' : ''} done`);
+      if (cr.live?.tiers?.length) bits.push(`🌸 Season tier ${cr.live.tiers[cr.live.tiers.length - 1]}`);
+      const EV = window.UHProg.EVENT;
+      if (s.candy > 0 && window.UHProg.eventActive()) bits.push(`${EV.icon} +${s.candy} candy (${Math.min(EV.goal, Data.profile.progress?.event?.candy || 0)}/${EV.goal})`);
+      if ((cr.items || []).includes(EV.item)) setTimeout(() => { toast(`${EV.icon} ${EV.name} reward unlocked: Jack-o'-Lantern hat! Equip it in the Locker.`); send('sfx|ready'); }, 600);
+      $('earned').textContent += ($('earned').textContent ? ' · ' : '') + bits.join(' · ');
+      const P = window.UHProg;
+      (cr.achievements || []).forEach((id, i) => {
+        const a = P.ACHIEVEMENTS.find((x) => x.id === id);
+        if (a) setTimeout(() => { toast(`🏅 Achievement: ${a.icon} ${a.name}`); send('sfx|ready'); }, 900 + i * 1600);
+      });
+    }
+  }
+  let overTurn = 0;
+
   // ------------------------------------------------------------------ events from Rust
   window.uhEvent = async (kind, data) => {
     switch (kind) {
       case 'ready':
         $('name').value = settings.name || '';
-        await Data.init();
+        await Data.init(() => {
+          // the account arrived after the lobby did: refresh it, but never
+          // pull someone out of a run or a form
+          if (state === 'loading') return;
+          renderAccount();
+          if (state !== 'menu') return;
+          if (Data.cloud) toMenu();
+          else renderCoins();
+        });
         renderAccount();
         $('loader').classList.add('hide');
         applySettings();
         toMenu();
+        loadCloud();
+        cloudReady.then(() => { if (state === 'menu') renderLB($('lb-menu')); });
         break;
       case 'pause':
         state = 'paused';
@@ -1374,7 +1450,8 @@
       }
       case 'autoaim': settings.autoaim = data === '1'; applySettings(); break;
       case 'say': {
-        if (settings.subtitles) showSub('📢 ' + String(data).replace(/^./, (c) => c.toUpperCase()));
+        // multi-kills are already spelled out in the middle of the screen
+        if (settings.subtitles && !/^(triple kill|rampage|massacre|carnage|annihilation|apocalypse)$/.test(data)) showSub('📢 ' + String(data).replace(/^./, (c) => c.toUpperCase()));
         if (!settings.announcer || !window.speechSynthesis) break;
         try {
           const u = new SpeechSynthesisUtterance(String(data));
@@ -1481,30 +1558,23 @@
         window.UHCoop?.gameEnded();
         $('again').textContent = wasCoop ? '👥 Back to party' : '↻ PLAY AGAIN';
         againGoesToLobby = wasCoop;
-        let result = { coins: s.coins, rank: null, id: null };
+        const turn = ++overTurn; // a later run's screen must not be overwritten by this one's replies
         const prevBest = s.mode === 'infinite' ? await personalBest(s.name) : 0;
-        const top = s.mode === 'infinite' ? (await Data.leaderboard('all').catch(() => []))[0] : null;
-        try { result = await Data.finishRun(s); } catch (e) { console.warn(e); toast('Could not reach the server; run not recorded.'); }
+        // the world record is decided against the board as it was before this run
+        // (null = couldn't reach it, so there's nothing to claim)
+        const topWas = s.mode === 'infinite' ? Data.leaderboard('all').catch(() => null) : null;
+        // signed in, the run is posted once that board is in; the screen waits a
+        // moment for the reply so it fills in one go, but never longer
+        const finishing = (Data.cloud && topWas ? within(topWas, 4000) : Promise.resolve())
+          .then(() => Data.finishRun(s))
+          .catch((e) => { console.warn(e); toast('Could not reach the server; run not recorded.'); return { coins: s.coins, rank: null, id: null }; });
+        let result = await within(finishing, 600);
+        const pendingResult = !result;
+        if (!result) result = { coins: s.coins, rank: null, id: null };
+        if (turn !== overTurn) break;
         $('go-title').textContent = win ? 'VICTORY' : 'YOU DIED';
         $('go-title').classList.toggle('win', win);
-        $('earned').textContent = result.coins ? `+🪙 ${result.coins} coins` : '';
-        const cr = result.career;
-        if (cr) {
-          const bits = [`+${cr.xp.toLocaleString()} XP`];
-          if (cr.levelsGained?.length) bits.push(`⬆️ Account level ${cr.levelsGained[cr.levelsGained.length - 1]} (+🪙 ${cr.coins})`);
-          if (cr.relics?.length) bits.push(`🏺 ${cr.relics.length} relic${cr.relics.length > 1 ? 's' : ''} found`);
-          if (cr.live?.challenges?.length) bits.push(`🎯 ${cr.live.challenges.length} challenge${cr.live.challenges.length > 1 ? 's' : ''} done`);
-          if (cr.live?.tiers?.length) bits.push(`🌸 Season tier ${cr.live.tiers[cr.live.tiers.length - 1]}`);
-          const EV = window.UHProg.EVENT;
-          if (s.candy > 0 && window.UHProg.eventActive()) bits.push(`${EV.icon} +${s.candy} candy (${Math.min(EV.goal, Data.profile.progress?.event?.candy || 0)}/${EV.goal})`);
-          if ((cr.items || []).includes(EV.item)) setTimeout(() => { toast(`${EV.icon} ${EV.name} reward unlocked: Jack-o'-Lantern hat! Equip it in the Locker.`); send('sfx|ready'); }, 600);
-          $('earned').textContent += ($('earned').textContent ? ' · ' : '') + bits.join(' · ');
-          const P = window.UHProg;
-          (cr.achievements || []).forEach((id, i) => {
-            const a = P.ACHIEVEMENTS.find((x) => x.id === id);
-            if (a) setTimeout(() => { toast(`🏅 Achievement: ${a.icon} ${a.name}`); send('sfx|ready'); }, 900 + i * 1600);
-          });
-        }
+        renderEarned(s, result);
         // death recap: what hurt us in the last seconds
         const recap = !win && Array.isArray(s.recap) ? s.recap : [];
         $('go-recap').innerHTML = recap.length
@@ -1526,30 +1596,37 @@
         } else $('go-squad').innerHTML = '';
         $('s-time').textContent = fmtTime(s.time);
         $('next-ch').style.display = 'none';
-        let rec = '';
+        const nemLine = nemesisLine;
+        nemesisLine = '';
+        const showRecord = (rec) => { $('record').textContent = [rec, nemLine].filter(Boolean).join(' · '); };
         if (s.mode === 'infinite') {
-          const entry = { wave: s.wave, level: s.level, kills: s.kills, time: s.time };
-          if (!top || cmpScore(entry, top) < 0) rec = '👑 NEW WORLD RECORD! 👑';
-          else if (s.wave > prevBest) rec = '★ NEW PERSONAL BEST ★';
-          else if (result.rank && result.rank <= 10) rec = `Ranked #${result.rank} on the leaderboard`;
-          if (Data.globalBoard && !Data.cloud) rec = (rec ? rec + ' · ' : '') + 'Sign in to post runs globally';
+          const signIn = Data.globalBoard && !Data.cloud ? 'Sign in to post runs globally' : '';
+          const best = s.wave > prevBest ? '★ NEW PERSONAL BEST ★' : '';
+          showRecord([best, signIn].filter(Boolean).join(' · '));
           $('go-lb-wrap').style.display = '';
-          await renderLB($('lb-over'), result.id);
+          $('lb-over').innerHTML = '<div class="empty">Loading the board…</div>';
+          // everything that needs the network lands after the screen is up
+          Promise.all([topWas, finishing]).then(([lb, res]) => {
+            if (turn !== overTurn) return;
+            const entry = { wave: s.wave, level: s.level, kills: s.kills, time: s.time };
+            const rec = lb && (!lb[0] || cmpScore(entry, lb[0]) < 0) ? '👑 NEW WORLD RECORD! 👑'
+              : best || (res.rank && res.rank <= 10 ? `Ranked #${res.rank} on the leaderboard` : '');
+            showRecord([rec, signIn].filter(Boolean).join(' · '));
+            renderLB($('lb-over'), res.id);
+          });
         } else {
           $('go-lb-wrap').style.display = 'none';
           if (win) {
-            rec = `Chapter ${s.chapter + 1} cleared!`;
             await showStory(s.chapter, 'outro', 'Continue ▶');
             if (s.chapter + 1 < STORY.length && !wasCoop) $('next-ch').style.display = '';
-          } else {
-            rec = `Chapter ${s.chapter + 1}: ${STORY[s.chapter].title}`;
           }
+          showRecord(win ? `Chapter ${s.chapter + 1} cleared!` : `Chapter ${s.chapter + 1}: ${STORY[s.chapter].title}`);
         }
+        if (pendingResult) finishing.then((res) => { if (turn === overTurn) { renderEarned(s, res); renderCoins(); } });
         renderCoins();
-        if (nemesisLine) { rec = rec ? `${rec} · ${nemesisLine}` : nemesisLine; nemesisLine = ''; }
-        $('record').textContent = rec;
         state = 'gameover';
         show('gameover');
+        $('gameover').scrollTop = 0;
         break;
       }
     }
@@ -1558,11 +1635,16 @@
   // ------------------------------------------------------------------ account
   function renderAccount() {
     const signedIn = !!Data.cloud;
-    $('account-name').textContent = signedIn ? Data.profile.name : (window.UHCloud ? 'Sign in' : 'Offline');
+    $('account-name').textContent = signedIn ? Data.profile.name : (window.UHCloud || window.UHCloudPending ? 'Sign in' : 'Offline');
     if (signedIn && Data.profile.name) { $('name').value = Data.profile.name; settings.name = Data.profile.name; }
     window.UHCoop?.onAuthChanged();
   }
-  function openAccount() {
+  async function openAccount() {
+    if (window.UHCloudPending) {
+      const was = state;
+      await cloudReady;
+      if (state !== was) return; // they moved on
+    }
     state = 'auth';
     show('auth');
     const body = $('auth-body');
@@ -1579,7 +1661,7 @@
         <div class="stat"><div class="v">${p.stats.kills.toLocaleString()}</div><div class="k">Kills</div></div>
         <div class="stat"><div class="v">${p.stats.bestWave}</div><div class="k">Best wave</div></div></div>
         <div class="row"><button class="btn secondary" id="acct-out">Sign out</button></div>`;
-      $('acct-out').onclick = async () => { await Data.cloud.signOut(); await Data.reload(); renderAccount(); toast('Signed out'); toMenu(); };
+      $('acct-out').onclick = async () => { await Data.cloud.signOut(); store.set(SIGNED_IN_KEY, false); await Data.reload(); renderAccount(); toast('Signed out'); toMenu(); };
       return;
     }
     let mode = 'in';

@@ -57,9 +57,11 @@ button { font: inherit; }
 .loadout-tag .who { font-weight: 900; font-size: 18px; }
 .loadout-tag .what { color: var(--muted); font-size: 13px; margin-top: 2px; }
 @media (max-width: 980px) {
-  #menu { background: rgba(5,6,12,.8); overflow-y: auto; }
-  .lobby { grid-template-columns: 1fr; height: auto; gap: 14px; }
-  .center { min-height: 240px; }
+  /* small windows, tablets held upright and phones on their side: two panels
+     side by side, each scrolling on its own */
+  #menu { background: rgba(5,6,12,.6); }
+  .lobby { grid-template-columns: 1fr 1fr; gap: 0 14px; }
+  .center { display: none; }
 }
 
 label.field { display: block; font-size: 11px; font-weight: 800; letter-spacing: 1.2px; color: var(--muted); text-transform: uppercase; margin: 14px 0 8px; }
@@ -103,6 +105,11 @@ input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(122,215,25
 .btn.danger { background: linear-gradient(180deg, #ff8a9a, #d0304a); box-shadow: 0 5px 0 #6a1020; color: #fff; }
 .btn.small { padding: 8px 10px; font-size: 13px; border-radius: 9px; box-shadow: 0 3px 0 rgba(0,0,0,.4); }
 .play-big { font-size: 22px; padding: 16px; margin-top: 16px; }
+/* PLAY stays on screen however short the window is; the setup scrolls under it */
+.side .play-dock { position: sticky; bottom: -18px; z-index: 4; margin: 0 -18px; padding: 0 18px 18px; }
+.side .play-dock::before { content: ''; position: absolute; inset: 0; z-index: -1; pointer-events: none;
+  background: linear-gradient(180deg, rgba(12,15,26,0), rgb(12,15,26) 16px); }
+.play-dock + * { position: relative; z-index: 5; margin-top: -8px !important; }
 .row { display: flex; gap: 10px; margin-top: 12px; }
 .row > * { flex: 1; }
 
@@ -283,6 +290,13 @@ body.touch.playing #pause-btn { display: block; }
 #invite-pop .btn { width: auto; }
 .seg button:disabled { opacity: .5; cursor: not-allowed; }
 
+@media (min-width: 761px) and (max-height: 500px) {
+  .lobby { padding: 8px max(14px, env(safe-area-inset-right)) 10px max(14px, env(safe-area-inset-left)); }
+  .logo { font-size: 28px; }
+  .topbar { margin-bottom: 8px; }
+  .play-big { font-size: 18px; padding: 11px; margin-top: 10px; }
+}
+
 /* ---------------- phones: one lobby panel at a time + bottom nav ---------------- */
 #mnav { display: none; }
 @media (max-width: 760px) {
@@ -294,7 +308,7 @@ body.touch.playing #pause-btn { display: block; }
   .pill { padding: 7px 11px; font-size: 14px; }
   #account-name { max-width: 90px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   /* character showcase sits on top; panels fill the rest */
-  .center { order: 0; flex: 0 0 26vh; min-height: 150px; padding-bottom: 0; }
+  .center { display: flex; order: 0; flex: 0 0 26vh; min-height: 150px; padding-bottom: 0; }
   .loadout-tag { padding: 6px 14px; }
   .loadout-tag .who { font-size: 15px; }
   .side { order: 1; flex: 1 1 auto; min-height: 0; padding: 16px; border-radius: 16px; display: none; }
@@ -305,6 +319,7 @@ body.touch.playing #pause-btn { display: block; }
   input[type=text], input[type=password], input[type=email] { font-size: 16px; } /* no iOS zoom-on-focus */
   .seg button { padding: 12px 4px; font-size: 14px; }
   .play-big { font-size: 22px; padding: 18px; }
+  .side .play-dock { bottom: -16px; margin: 0 -16px; padding: 0 16px 16px; }
   .items { grid-template-columns: repeat(2, 1fr); }
   .item .btn.small { padding: 10px; font-size: 14px; }
   .btn.small { min-height: 40px; }
@@ -486,6 +501,7 @@ body.reduce-motion *, body.reduce-motion *::before { transition: none !important
 #subs.show { opacity: 1; }
 /* keep subtitles clear of the Siege build bar and the phone thumb cluster */
 body[data-mode="siege"] #subs { bottom: 180px; }
+body.levelup #subs { visibility: hidden; } /* the level-up cards are there */
 body.touch.playing #subs { bottom: calc(190px + env(safe-area-inset-bottom)); max-width: min(560px, 88vw); font-size: 14px; }
 body.touch.playing[data-mode="siege"] #subs { bottom: calc(260px + env(safe-area-inset-bottom)); }
 @media (orientation: landscape) and (max-height: 500px) {
@@ -535,6 +551,15 @@ body.photo-mode #touch, body.photo-mode .touch-ui, body.photo-mode #chat-feed { 
 /* limited-time event card (Career tab) */
 .event-card { margin: 4px 0 16px; padding: 12px; border-radius: 12px; border: 1px solid #ff9a3c; background: linear-gradient(135deg, rgba(232,118,28,.22), rgba(60,20,70,.3)); display: grid; gap: 6px; }
 .event-card b { color: #ffb36a; }
+
+/* death screen: PLAY AGAIN is reachable without scrolling, on any phone */
+.go-actions .btn { white-space: nowrap; padding-left: 8px; padding-right: 8px; }
+body.touch #gameover .footer { display: none; } /* there's no Enter key */
+.go-actions { position: sticky; bottom: 0; z-index: 2; padding-bottom: 6px; background: linear-gradient(180deg, rgba(12,15,26,0), rgb(12,15,26) 14px); }
+@media (max-width: 760px), (max-height: 500px) {
+  #gameover .stats { grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 10px 0 4px; }
+  #gameover .stat { padding: 8px 4px; }
+}
 
 /* death recap */
 .recap { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; justify-content: center; margin: 8px 0 4px; font-size: 13px; }
