@@ -64,4 +64,4 @@ trunk serve --release
 
 It opens at http://127.0.0.1:8080. Keep that Trunk version: a newer one breaks the sign-in code.
 
-`cargo test --release` runs 58 tests of the game's rules, without a browser.
+`cargo test --release` runs the tests of the game's rules, without a browser.
